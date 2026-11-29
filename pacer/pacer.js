@@ -3,6 +3,8 @@
 // The phone measures your steps with its motion sensor and plays a beat you can feel.
 // FOLLOW mode: the beat follows your own step tempo (cadence).
 // PUSH mode:   the beat starts at your tempo and slowly gets faster, so you run faster.
+// RUN 20 mode: a 20-minute run with warm-up, two runs with walking breaks, a push and cool-down. The beat changes by itself,
+//              and the phone buzzes twice and the screen flashes when a new part starts.
 // BEAT and SHAPE change how the beat feels (pattern of hits and ADSR envelope),
 // to test if it feels more like music than one even pulse.
 //
@@ -24,6 +26,9 @@
 //   accelerationZ: https://v1.p5js.org/reference/p5/accelerationZ/
 //   sqrt(): https://v1.p5js.org/reference/p5/sqrt/
 //   millis(): https://v1.p5js.org/reference/p5/millis/
+//   deltaTime: https://v1.p5js.org/reference/p5/deltaTime/
+//   lerp(): https://v1.p5js.org/reference/p5/lerp/
+//   nf(): https://v1.p5js.org/reference/p5/nf/
 //   constrain(): https://v1.p5js.org/reference/p5/constrain/
 //   map(): https://v1.p5js.org/reference/p5/map/
 //   round(): https://v1.p5js.org/reference/p5/round/
@@ -64,7 +69,7 @@ let beatFlash = 0;        // size of the circle, jumps up on each step beat
 
 // ---------- Modes ----------
 
-let mode = "FOLLOW";      // "FOLLOW" or "PUSH"
+let mode = "FOLLOW";      // "FOLLOW", "PUSH" or "RUN 20"
 
 // Push settings
 let pushEvery = 15000;    // ms between each tempo increase
@@ -73,6 +78,26 @@ let pushMax = 16;         // stop after this many BPM above the start
 let pushStartBpm = 160;
 let lastPush = 0;
 let waitingForRunner = false;
+
+// RUN 20: the plan, in steps per minute (walking is about 110-125, easy jogging 145-160, running 160-180)
+// Each part goes slowly from "from" to "to" BPM.
+// Breaks are walking parts with a slow beat, so you keep moving and the beat tells you when to run again.
+let plan = [
+  { name: "Warm-up: walk",     minutes: 3,   from: 115, to: 125 },
+  { name: "Warm-up: easy jog", minutes: 2,   from: 145, to: 158 },
+  { name: "Run 1",             minutes: 4,   from: 160, to: 165 },
+  { name: "Break: walk",       minutes: 1,   from: 120, to: 120 },
+  { name: "Run 2",             minutes: 4,   from: 162, to: 168 },
+  { name: "Break: walk",       minutes: 1,   from: 120, to: 120 },
+  { name: "Push",              minutes: 2,   from: 172, to: 178 },
+  { name: "Cool-down: jog",    minutes: 1.5, from: 160, to: 150 },
+  { name: "Cool-down: walk",   minutes: 1.5, from: 125, to: 110 }
+];
+let programSpeed = 1;     // 1 = real time. Set to 10 for a 2-minute demo (e.g. at the expo)
+let programTime = 0;      // ms of the run so far (only counts while running)
+let phaseIndex = -1;      // which part of the plan we are in
+let programDone = false;
+let phaseFlash = 0;       // screen flash when a new part starts
 
 // ---------- Step detection ----------
 
@@ -278,7 +303,100 @@ function updateTempo() {
     }
   }
 
+  if (mode === "RUN 20") {
+    updateProgram();
+  }
+
   bpm = constrain(bpm, 60, 200);
+}
+
+
+// ---------- RUN 20 ----------
+
+function updateProgram() {
+  let totalMinutes = 0;
+  for (let p of plan) totalMinutes = totalMinutes + p.minutes;
+
+  // The clock only runs while the beat is playing
+  if (running && !programDone) {
+    programTime = programTime + deltaTime * programSpeed;
+  }
+
+  // Done after the last part
+  let minutesNow = programTime / 60000;
+  if (minutesNow >= totalMinutes) {
+    if (!programDone) {
+      programDone = true;
+      running = false;
+      vibrate([500, 200, 500]);
+      phaseFlash = 1;
+    }
+    return;
+  }
+
+  // Find the part we are in, and how far into it we are (0 to 1)
+  let start = 0;
+  for (let i = 0; i < plan.length; i++) {
+    let p = plan[i];
+    if (minutesNow < start + p.minutes) {
+      let amount = (minutesNow - start) / p.minutes;
+      bpm = lerp(p.from, p.to, amount);
+
+      // A new part: buzz twice and flash the screen
+      if (i !== phaseIndex) {
+        phaseIndex = i;
+        if (programTime > 0) {
+          vibrate([300, 150, 300]);
+          phaseFlash = 1;
+        }
+      }
+      return;
+    }
+    start = start + p.minutes;
+  }
+}
+
+// Time left in the current part, as m:ss
+function timeLeftInPhase() {
+  let start = 0;
+  for (let i = 0; i < phaseIndex; i++) start = start + plan[i].minutes;
+  let msLeft = (start + plan[phaseIndex].minutes) * 60000 - programTime;
+  return formatTime(msLeft / programSpeed);
+}
+
+function formatTime(ms) {
+  let seconds = max(0, floor(ms / 1000));
+  return floor(seconds / 60) + ":" + nf(seconds % 60, 2);
+}
+
+function resetProgram() {
+  programTime = 0;
+  phaseIndex = -1;
+  programDone = false;
+}
+
+// Progress bar for the whole run, with a small line where each part starts
+function drawProgram(y) {
+  let left = 40;
+  let w = width - 80;
+  let totalMinutes = 0;
+  for (let p of plan) totalMinutes = totalMinutes + p.minutes;
+
+  noFill();
+  stroke(sage);
+  rect(left, y, w, 8, 4);
+  noStroke();
+  fill(orangeRed);
+  rect(left, y, w * min(programTime / (totalMinutes * 60000), 1), 8, 4);
+
+  stroke(deepSage);
+  let start = 0;
+  for (let p of plan) {
+    let x = left + w * start / totalMinutes;
+    line(x, y - 3, x, y + 11);
+    start = start + p.minutes;
+  }
+  noStroke();
 }
 
 
@@ -400,19 +518,34 @@ function drawScreen() {
     if (running) info = info + "  |  faster in " + max(left, 0) + " s";
     if (waitingForRunner) info = "Push: waiting for you to catch up";
   }
+  if (mode === "RUN 20") {
+    info = "20 min run: press START";
+    if (phaseIndex >= 0) info = plan[phaseIndex].name + "  |  " + timeLeftInPhase() + " left";
+    if (programDone) info = "Done! 20 minutes. Well run.";
+    drawProgram(205);
+  }
   text(info, width / 2, 185);
 
+
   // Circle that jumps on each step beat
-  let size = 80 + beatFlash * 80;
+  let size = 70 + beatFlash * 70;
   beatFlash = max(beatFlash - 0.08, 0);
   fill(running ? orangeRed : sage);
-  circle(width / 2, height * 0.36, size);
+  circle(width / 2, height * 0.38, size);
 
   // Small dots for the 16 slots in the pattern
   drawPattern(height * 0.5 - 14);   // just above the graph
 
   drawGraph(height * 0.5, height * 0.12);
   drawButtons();
+
+  // The whole screen flashes when a new part starts (for people who can't hear a signal)
+  if (phaseFlash > 0) {
+    noStroke();
+    fill(red(mustard), green(mustard), blue(mustard), phaseFlash * 160);
+    rect(0, 0, width, height);
+    phaseFlash = max(phaseFlash - 0.01, 0);
+  }
 }
 
 // Shows the pattern: big dots = kicks, small dots = ticks, the current slot is orange-red
@@ -592,6 +725,7 @@ function allowSensorsAndSound() {
 
 function toggleRunning() {
   running = !running;
+  if (running && programDone) resetProgram();   // start a new 20 min run
   if (running) {
     slot = 0;
     nextSlotTime = millis();
@@ -605,6 +739,9 @@ function toggleMode() {
   if (mode === "FOLLOW") {
     mode = "PUSH";
     startPush();
+  } else if (mode === "PUSH") {
+    mode = "RUN 20";
+    resetProgram();
   } else {
     mode = "FOLLOW";
   }
