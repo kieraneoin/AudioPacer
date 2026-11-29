@@ -1,0 +1,551 @@
+// RUNNING PACER
+// Visual style: my own colours (week 3-6 palette) on a beige background, Gill Sans like the course slides.
+// The phone measures your steps with its motion sensor and plays a beat you can feel.
+// FOLLOW mode: the beat follows your own step tempo (cadence).
+// PUSH mode:   the beat starts at your tempo and slowly gets faster, so you run faster.
+// BEAT and SHAPE change how the beat feels (pattern of hits and ADSR envelope),
+// to test if it feels more like music than one even pulse.
+//
+// Open it on the phone through https (e.g. upload to bysommer.dk) with Chrome.
+// Tap START once: this allows the sensors and the sound.
+// Laptop test: S = fake a step (tap it in your running rhythm), SPACE start/stop,
+// M mode, B next beat, A next shape, UP/DOWN tempo, [ ] sensitivity.
+//
+// One beat = one step. Each beat is split in 4 small slots, so a pattern
+// is 16 slots long (4 steps).
+//
+// References (p5.js 1.5 and p5.sound 1.0.1, the versions in the libraries folder):
+// Builds on rytmeTest (tempo with millis, buttons) and adsrTest (oscillator + envelope).
+// Course: Lecture 6 slides PEI_sensors_2026.pdf (motion sensor, user interaction, https)
+// Font taken from the course slides (Lecture 8 and 12), colours are my own palette
+//   accelerationX: https://v1.p5js.org/reference/p5/accelerationX/
+//   accelerationY: https://v1.p5js.org/reference/p5/accelerationY/
+//   accelerationZ: https://v1.p5js.org/reference/p5/accelerationZ/
+//   sqrt(): https://v1.p5js.org/reference/p5/sqrt/
+//   millis(): https://v1.p5js.org/reference/p5/millis/
+//   constrain(): https://v1.p5js.org/reference/p5/constrain/
+//   map(): https://v1.p5js.org/reference/p5/map/
+//   round(): https://v1.p5js.org/reference/p5/round/
+//   textFont(): https://v1.p5js.org/reference/p5/textFont/
+//   textWidth(): https://v1.p5js.org/reference/p5/textWidth/
+//   p5.Oscillator: https://v1.p5js.org/reference/p5.sound/p5.Oscillator/
+//   p5.Oscillator.amp(): https://v1.p5js.org/reference/p5.Oscillator/amp/
+//   p5.Envelope: https://v1.p5js.org/reference/p5.sound/p5.Envelope/
+//   p5.Envelope.setADSR(): https://v1.p5js.org/reference/p5.Envelope/setADSR/
+//   p5.Envelope.setRange(): https://v1.p5js.org/reference/p5.Envelope/setRange/
+//   p5.Envelope.play(): https://v1.p5js.org/reference/p5.Envelope/play/
+//   userStartAudio(): https://v1.p5js.org/reference/p5/userStartAudio/
+//   mousePressed() (also runs on a tap on the phone): https://v1.p5js.org/reference/p5/mousePressed/
+//   beginShape() / vertex(): https://v1.p5js.org/reference/p5/beginShape/
+//   String.charAt() (plain JavaScript): https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/charAt
+// Not p5:
+//   DeviceMotionEvent.requestPermission() (iPhone): https://developer.mozilla.org/en-US/docs/Web/API/DeviceMotionEvent/requestPermission_static
+//   navigator.vibrate() (Chrome on Android only): https://developer.mozilla.org/en-US/docs/Web/API/Navigator/vibrate
+//   navigator.wakeLock (keeps the screen on while running): https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API
+
+
+// ---------- Tempo ----------
+
+let bpm = 160;            // beats per minute = steps per minute
+let running = false;
+let nextSlotTime = 0;     // time in ms when the next slot plays
+let slot = 0;             // which of the 16 slots we are on
+let beatFlash = 0;        // size of the circle, jumps up on each step beat
+
+// ---------- Modes ----------
+
+let mode = "FOLLOW";      // "FOLLOW" or "PUSH"
+
+// Push settings
+let pushEvery = 15000;    // ms between each tempo increase
+let pushStepSize = 2;     // BPM added each time
+let pushMax = 16;         // stop after this many BPM above the start
+let pushStartBpm = 160;
+let lastPush = 0;
+let waitingForRunner = false;
+
+// ---------- Step detection ----------
+
+let threshold = 15;       // how hard the phone must shake to count as a step
+let aboveThreshold = false;
+let minStepGap = 250;     // ms, a step can not come faster than this (= 240 steps/min)
+let lastStep = 0;         // time of the last step in ms
+let stepGaps = [];        // the last time gaps between steps
+let cadence = 0;          // measured steps per minute (0 = not running)
+let history = [];         // the last movement values, for the graph
+let stepMarks = [];       // true where a step was found, for the graph
+
+// ---------- Sound ----------
+
+// Kick = the low hit on the step. Tick = a higher, short hit between the steps.
+let kickOsc, kickEnv;
+let tickOsc, tickEnv;
+
+// Beat patterns, 16 slots (4 steps). The step is always on slot 0, 4, 8, 12.
+// A = accent kick (strong), K = kick, k = soft kick, t = tick, T = strong tick, . = nothing
+let patternNames = ["Even", "Accent", "Heartbeat", "Kick + tick", "Groove"];
+let patterns = [
+  "K...K...K...K...",   // one even pulse on every step (what we had before)
+  "A...K...K...K...",   // first step of 4 is stronger, like the 1 in music
+  "Ak..Ak..Ak..Ak..",   // double hit: lub-dub
+  "K.t.K.t.K.t.K.t.",   // tick between the steps (off-beat)
+  "A.t.K.ttA.t.K.tT"    // mix: accents, ticks and small fills
+];
+let patternIndex = 0;
+
+// ADSR shapes for the kick (times in seconds, sustain is a level 0-1)
+// Sharp and Soft are from adsrTest, Punch is new: fast start, short body.
+let shapeNames = ["Sharp", "Soft", "Punch"];
+let shapes = [
+  { a: 0.005, d: 0.08, s: 0.0, r: 0.05, vib: 40 },
+  { a: 0.06,  d: 0.1,  s: 0.3, r: 0.15, vib: 100 },
+  { a: 0.002, d: 0.15, s: 0.2, r: 0.1,  vib: 60 }
+];
+let shapeIndex = 0;
+
+let buttons = [];
+let lastKeyStep = 0;
+
+// Colours and font from the course slides:
+// My own colours (same palette as week 3-6), on a beige background
+let offWhite, sage, deepSage, orangeRed, mustard, ink;
+
+
+function setup() {
+  createCanvas(windowWidth, windowHeight);
+  offWhite  = color(244, 239, 230);   // beige background
+  sage      = color(156, 175, 136);
+  deepSage  = color(92, 112, 88);
+  orangeRed = color(226, 88, 52);
+  mustard   = color(222, 168, 74);
+  ink       = color(42, 40, 37);       // text
+  textFont('"Gill Sans", "Gill Sans MT", Calibri, sans-serif');  // the slides use Gill Sans
+
+  // Kick: low sine tone, the envelope controls its volume (like adsrTest)
+  kickEnv = new p5.Envelope();
+  kickOsc = new p5.Oscillator('sine');
+  kickOsc.freq(70);
+  kickOsc.amp(kickEnv);
+  kickOsc.start();
+  setShape(0);
+
+  // Tick: higher triangle tone with a very short envelope
+  tickEnv = new p5.Envelope();
+  tickEnv.setADSR(0.002, 0.03, 0.0, 0.03);
+  tickOsc = new p5.Oscillator('triangle');
+  tickOsc.freq(400);
+  tickOsc.amp(tickEnv);
+  tickOsc.start();
+
+  makeButtons();
+}
+
+
+function draw() {
+  background(offWhite);
+
+  readSensor();
+  updateTempo();
+  playBeat();
+  drawScreen();
+
+  // Holding UP/DOWN keeps changing the tempo
+  if (keyIsPressed && millis() - lastKeyStep > 400) {
+    if (keyCode === UP_ARROW) changeBpm(5);
+    if (keyCode === DOWN_ARROW) changeBpm(-5);
+    lastKeyStep = millis();
+  }
+}
+
+
+// ---------- Step detection ----------
+
+// The motion sensor gives how fast the phone speeds up in x, y and z.
+// When you run, the phone gets a hard bump on every step.
+function readSensor() {
+  // One number for how much the phone moves, in all directions together
+  let move = sqrt(accelerationX * accelerationX +
+                  accelerationY * accelerationY +
+                  accelerationZ * accelerationZ);
+
+  // A step = the movement goes over the threshold.
+  // It must drop again before the next step can count, so one bump = one step.
+  let isStep = false;
+  if (!aboveThreshold && move > threshold && millis() - lastStep > minStepGap) {
+    registerStep();
+    aboveThreshold = true;
+    isStep = true;
+  }
+  if (move < threshold * 0.6) {
+    aboveThreshold = false;
+  }
+
+  // Save for the graph (keep the last 150 values)
+  history.push(move);
+  stepMarks.push(isStep);
+  if (history.length > 150) {
+    history.shift();
+    stepMarks.shift();
+  }
+
+  // No steps for 2 seconds = not running
+  if (millis() - lastStep > 2000) {
+    cadence = 0;
+    stepGaps = [];
+  }
+}
+
+function registerStep() {
+  let now = millis();
+  let gap = now - lastStep;
+  lastStep = now;
+
+  if (gap < 1500) {
+    stepGaps.push(gap);
+    if (stepGaps.length > 8) stepGaps.shift();   // only the last 8 steps
+  }
+
+  // Average time between steps -> steps per minute
+  if (stepGaps.length >= 3) {
+    let sum = 0;
+    for (let g of stepGaps) sum = sum + g;
+    let average = sum / stepGaps.length;
+    cadence = 60000 / average;
+  }
+}
+
+
+// ---------- Tempo: follow or push ----------
+
+function updateTempo() {
+  if (mode === "FOLLOW") {
+    // The beat moves slowly towards your tempo (easing, from week 4)
+    if (cadence > 0) {
+      bpm = bpm + (cadence - bpm) * 0.03;
+    }
+  }
+
+  if (mode === "PUSH" && running) {
+    if (millis() - lastPush > pushEvery) {
+      lastPush = millis();
+
+      // Only go faster if the runner keeps up (or if there is no sensor, e.g. on the laptop)
+      let keepingUp = (cadence === 0) || (cadence >= bpm - 6);
+      if (keepingUp && bpm < pushStartBpm + pushMax) {
+        bpm = bpm + pushStepSize;
+        waitingForRunner = false;
+      } else if (!keepingUp) {
+        waitingForRunner = true;   // wait until the runner has caught up
+      }
+    }
+  }
+
+  bpm = constrain(bpm, 60, 200);
+}
+
+
+// ---------- Playing the beat ----------
+
+function playBeat() {
+  if (!running) return;
+
+  // If the sketch was paused (phone screen off), start again from now
+  if (millis() - nextSlotTime > 200) {
+    nextSlotTime = millis();
+  }
+
+  // Time for one slot: one beat in ms divided by 4 slots
+  let slotLength = 60000 / bpm / 4;
+
+  if (millis() >= nextSlotTime) {
+    playSlot(patterns[patternIndex].charAt(slot));
+    if (slot % 4 === 0) beatFlash = 1;           // the step beat
+
+    slot = (slot + 1) % 16;
+    nextSlotTime = nextSlotTime + slotLength;    // adding keeps the tempo even
+  }
+}
+
+function playSlot(hit) {
+  let shape = shapes[shapeIndex];
+
+  if (hit === 'A') {
+    kickEnv.setRange(0.9, 0);
+    kickEnv.play();
+    vibrate(shape.vib);
+  }
+  if (hit === 'K') {
+    kickEnv.setRange(0.6, 0);
+    kickEnv.play();
+    vibrate(shape.vib);
+  }
+  if (hit === 'k') {
+    kickEnv.setRange(0.3, 0);
+    kickEnv.play();
+    vibrate(25);
+  }
+  if (hit === 't') {
+    tickEnv.setRange(0.2, 0);
+    tickEnv.play();
+  }
+  if (hit === 'T') {
+    tickEnv.setRange(0.4, 0);
+    tickEnv.play();
+  }
+}
+
+// Phone vibration (only Chrome on Android, iPhone ignores it)
+function vibrate(ms) {
+  if (navigator.vibrate) navigator.vibrate(ms);
+}
+
+
+// ---------- Screen ----------
+
+function drawScreen() {
+  textAlign(CENTER, CENTER);
+  noStroke();
+
+  // Title like the slides: key word in orange-red capitals, the rest in ink
+  textSize(26);
+  let word1 = "RUNNING ";
+  let word2 = "Pacer";
+  let titleX = width / 2 - textWidth(word1 + word2) / 2;
+  textAlign(LEFT, CENTER);
+  fill(orangeRed);
+  text(word1, titleX, 40);
+  fill(ink);
+  text(word2, titleX + textWidth(word1), 40);
+  textAlign(CENTER, CENTER);
+
+  // Beat tempo and your tempo
+  textSize(56);
+  text(round(bpm), width / 2 - width * 0.22, 110);
+  text(cadence > 0 ? round(cadence) : "-", width / 2 + width * 0.22, 110);
+  textSize(14);
+  fill(deepSage);
+  text("BEAT (BPM)", width / 2 - width * 0.22, 150);
+  text("YOU (steps/min)", width / 2 + width * 0.22, 150);
+
+  // Mode info
+  fill(ink);
+  textSize(16);
+  let info = "Follow: the beat follows your steps";
+  if (mode === "PUSH") {
+    let left = round((pushEvery - (millis() - lastPush)) / 1000);
+    info = "Push: start " + pushStartBpm + "  goal " + (pushStartBpm + pushMax);
+    if (running) info = info + "  |  faster in " + max(left, 0) + " s";
+    if (waitingForRunner) info = "Push: waiting for you to catch up";
+  }
+  text(info, width / 2, 185);
+
+  // Circle that jumps on each step beat
+  let size = 80 + beatFlash * 80;
+  beatFlash = max(beatFlash - 0.08, 0);
+  fill(running ? orangeRed : sage);
+  circle(width / 2, height * 0.36, size);
+
+  // Small dots for the 16 slots in the pattern
+  drawPattern(height * 0.36 + 95);
+
+  drawGraph(height * 0.5, height * 0.12);
+  drawButtons();
+}
+
+// Shows the pattern: big dots = kicks, small dots = ticks, the current slot is orange-red
+function drawPattern(y) {
+  let p = patterns[patternIndex];
+  let gap = min(18, (width - 40) / 16);
+  let left = width / 2 - 7.5 * gap;
+  for (let i = 0; i < 16; i++) {
+    let hit = p.charAt(i);
+    let d = 3;
+    if (hit === 'A') d = 12;
+    if (hit === 'K') d = 9;
+    if (hit === 'k') d = 6;
+    if (hit === 't' || hit === 'T') d = 5;
+    let current = running && i === (slot + 15) % 16;
+    fill(current ? orangeRed : (i % 4 === 0 ? ink : sage));
+    circle(left + i * gap, y, d);
+  }
+}
+
+// Graph of the movement: ink line = movement, mustard line = threshold, orange-red dots = steps
+function drawGraph(top, h) {
+  let left = 20;
+  let w = width - 40;
+  let bottom = top + h;
+  let maxValue = threshold * 3;
+
+  noFill();
+  stroke(sage);
+  rect(left, top, w, h);
+
+  stroke(ink);
+  beginShape();
+  for (let i = 0; i < history.length; i++) {
+    let x = map(i, 0, 149, left, left + w);
+    let y = map(min(history[i], maxValue), 0, maxValue, bottom, top);
+    vertex(x, y);
+  }
+  endShape();
+
+  let yThreshold = map(threshold, 0, maxValue, bottom, top);
+  stroke(mustard);
+  line(left, yThreshold, left + w, yThreshold);
+
+  noStroke();
+  fill(orangeRed);
+  for (let i = 0; i < stepMarks.length; i++) {
+    if (stepMarks[i]) circle(map(i, 0, 149, left, left + w), top + 6, 6);
+  }
+
+  fill(deepSage);
+  textSize(12);
+  textAlign(LEFT, TOP);
+  text("movement  |  sensitivity " + threshold, left, bottom + 4);
+  textAlign(CENTER, CENTER);
+}
+
+
+// ---------- Buttons ----------
+
+function makeButtons() {
+  buttons = [];
+  let gap = 10;
+  let w = min(150, (width - 30) / 2);
+  let h = 46;
+  let left = width / 2 - w - gap / 2;
+  let right = width / 2 + gap / 2;
+  let y = height * 0.66;
+
+  buttons.push({ id: "mode", x: left, y: y, w: w, h: h, action: toggleMode });
+  buttons.push({ id: "beat", x: right, y: y, w: w, h: h, action: nextPattern });
+  y = y + h + gap;
+  buttons.push({ id: "shape", x: left, y: y, w: w, h: h, action: nextShape });
+  buttons.push({ id: "sens-", x: right, y: y, w: (w - gap) / 2, h: h, action: () => changeThreshold(-2) });
+  buttons.push({ id: "sens+", x: right + (w + gap) / 2, y: y, w: (w - gap) / 2, h: h, action: () => changeThreshold(2) });
+  y = y + h + gap;
+  buttons.push({ id: "start", x: left, y: y, w: 2 * w + gap, h: h + 10, action: toggleRunning });
+}
+
+function buttonLabel(b) {
+  if (b.id === "mode") return "MODE: " + mode;
+  if (b.id === "beat") return "BEAT: " + patternNames[patternIndex];
+  if (b.id === "shape") return "SHAPE: " + shapeNames[shapeIndex];
+  if (b.id === "sens-") return "SENS -";
+  if (b.id === "sens+") return "SENS +";
+  if (b.id === "start") return running ? "STOP" : "START";
+}
+
+function drawButtons() {
+  textSize(15);
+  for (let b of buttons) {
+    let active = (b.id === "start" && running);
+    // Thin outline, like the minimal slides
+    strokeWeight(1);
+    fill(active ? orangeRed : offWhite);   // selected button is filled orange-red
+    stroke(ink);
+    rect(b.x, b.y, b.w, b.h, 4);
+    noStroke();
+    fill(active ? offWhite : ink);
+    text(buttonLabel(b), b.x + b.w / 2, b.y + b.h / 2);
+  }
+}
+
+function mousePressed() {
+  allowSensorsAndSound();
+  for (let b of buttons) {
+    if (mouseX > b.x && mouseX < b.x + b.w && mouseY > b.y && mouseY < b.y + b.h) {
+      b.action();
+    }
+  }
+  return false;  // stops the page from scrolling and double events on phones
+}
+
+
+// ---------- Keyboard (laptop test) ----------
+
+function keyPressed() {
+  allowSensorsAndSound();
+  if (key === ' ') toggleRunning();
+  if (key === 's' || key === 'S') registerStep();    // fake a step
+  if (key === 'm' || key === 'M') toggleMode();
+  if (key === 'b' || key === 'B') nextPattern();
+  if (key === 'a' || key === 'A') nextShape();
+  if (key === '[') changeThreshold(-2);
+  if (key === ']') changeThreshold(2);
+  if (keyCode === UP_ARROW) changeBpm(5);
+  if (keyCode === DOWN_ARROW) changeBpm(-5);
+  lastKeyStep = millis();
+  return false;
+}
+
+
+// ---------- Helpers ----------
+
+// Browsers only allow sound and sensors after the user taps or presses a key
+function allowSensorsAndSound() {
+  userStartAudio();
+  if (typeof DeviceMotionEvent !== "undefined" &&
+      typeof DeviceMotionEvent.requestPermission === "function") {
+    DeviceMotionEvent.requestPermission();   // needed on iPhone
+  }
+}
+
+function toggleRunning() {
+  running = !running;
+  if (running) {
+    slot = 0;
+    nextSlotTime = millis();
+    startPush();
+    // Keep the screen on, so the sketch keeps running in the pocket
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
+  }
+}
+
+function toggleMode() {
+  if (mode === "FOLLOW") {
+    mode = "PUSH";
+    startPush();
+  } else {
+    mode = "FOLLOW";
+  }
+}
+
+// Push starts from the tempo you run right now
+function startPush() {
+  if (cadence > 0) bpm = cadence;
+  bpm = round(bpm);
+  pushStartBpm = bpm;
+  lastPush = millis();
+  waitingForRunner = false;
+}
+
+function nextPattern() {
+  patternIndex = (patternIndex + 1) % patterns.length;
+}
+
+function nextShape() {
+  setShape((shapeIndex + 1) % shapes.length);
+}
+
+function setShape(i) {
+  shapeIndex = i;
+  let s = shapes[i];
+  kickEnv.setADSR(s.a, s.d, s.s, s.r);
+}
+
+function changeBpm(step) {
+  bpm = constrain(round(bpm) + step, 60, 200);
+  if (mode === "PUSH") pushStartBpm = bpm;
+}
+
+function changeThreshold(step) {
+  threshold = constrain(threshold + step, 3, 40);
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  makeButtons();
+}
