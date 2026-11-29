@@ -43,12 +43,8 @@
 //   p5.Envelope.setRange(): https://v1.p5js.org/reference/p5.Envelope/setRange/
 //   p5.Envelope.play(): https://v1.p5js.org/reference/p5.Envelope/play/
 //   userStartAudio(): https://v1.p5js.org/reference/p5/userStartAudio/
-//   loadSound(): https://v1.p5js.org/reference/p5/loadSound/
-//   p5.SoundFile.loop(): https://v1.p5js.org/reference/p5.SoundFile/loop/
-//   p5.SoundFile.rate(): https://v1.p5js.org/reference/p5.SoundFile/rate/
-//   p5.SoundFile.isPlaying(): https://v1.p5js.org/reference/p5.SoundFile/isPlaying/
-//   p5.SoundFile.stop(): https://v1.p5js.org/reference/p5.SoundFile/stop/
-// Song: assets/song.wav is an original loop at 160 BPM, made with code (assets/make_song.py, written with AI).
+//   floor(): https://v1.p5js.org/reference/p5/floor/
+//   Array.join() (plain JavaScript): https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/join
 //   mousePressed() (also runs on a tap on the phone): https://v1.p5js.org/reference/p5/mousePressed/
 //   mouseReleased() (also runs when the finger lifts): https://v1.p5js.org/reference/p5/mouseReleased/
 //   beginShape() / vertex(): https://v1.p5js.org/reference/p5/beginShape/
@@ -118,7 +114,7 @@ let tickOsc, tickEnv;
 
 // Beat patterns, 16 slots (4 steps). The step is always on slot 0, 4, 8, 12.
 // A = accent kick (strong), K = kick, k = soft kick, t = tick, T = strong tick, . = nothing
-// S = the song plays instead, and the phone only vibrates on the step
+// L = long swell (a slow ADSR that rises and fades, like a pad in music)
 let patternNames = ["Even", "Accent", "Heartbeat", "Kick + tick", "Groove", "Song"];
 let patterns = [
   "K...K...K...K...",   // one even pulse on every step (what we had before)
@@ -126,14 +122,22 @@ let patterns = [
   "Ak..Ak..Ak..Ak..",   // double hit: lub-dub
   "K.t.K.t.K.t.K.t.",   // tick between the steps (off-beat)
   "A.t.K.ttA.t.K.tT",   // mix: accents, ticks and small fills
-  "S...S...S...S..."    // a real song, sped up or slowed down to the runner's tempo
+  ""                    // Song: made from the parts below in setup()
 ];
 
 // ---------- Song ----------
-
-let song;
-let songBpm = 160;        // the tempo the song was made in
-let songRate = 1;         // 1 = normal speed, 1.1 = 10% faster
+// A "song" made only of our own hits and ADSR shapes, felt more than heard.
+// Like music it has parts: quiet intro, verse, a build-up, a big chorus, a break and an outro.
+// Each line is one bar (4 steps). The step is still always on slot 0, 4, 8, 12.
+let songParts = [
+  { name: "Intro",    bars: ["K...k...K...k...", "K...k...K...k..."] },
+  { name: "Verse",    bars: ["A...K.t.K...K.t.", "A...K.t.K...K.t.", "A...K.t.K...K.t.", "A...K.t.K.t.K.tt"] },
+  { name: "Build-up", bars: ["K.t.K.t.K.t.K.tt", "K.ttK.ttK.ttK.tT"] },
+  { name: "Chorus",   bars: ["L.t.K.tkA.t.K.tk", "A.t.K.tkA.t.K.tT", "L.t.K.tkA.t.K.tk", "A.tkA.tkA.tkA.tT"] },
+  { name: "Break",    bars: ["A...k...k...k...", "L...k...k...k..."] },
+  { name: "Outro",    bars: ["K...K...k...k...", "K...k...k...k..."] }
+];
+let songBarNames = [];    // the part name for each bar, to show on screen
 let patternIndex = 0;
 
 // ADSR shapes for the kick (times in seconds, sustain is a level 0-1)
@@ -150,8 +154,11 @@ let shapeIndex = 0;
 // A phone speaker can't play deep bass (below about 200 Hz), so 70 Hz almost disappears on a phone.
 // Phone = a tone the phone speaker can play, Buzz = rough square wave that makes the phone buzz,
 // Bass = deep 70 Hz for an external speaker or headphones against the body.
-let feelNames = ["Phone", "Buzz", "Bass"];
+// Silent = no sound at all, only the phone's vibration motor (Android) and the screen.
+// The phone speaker can only make you feel something by playing a sound, so Phone and Buzz are loud.
+let feelNames = ["Silent", "Phone", "Buzz", "Bass"];
 let feels = [
+  { freq: 70,  type: 'sine', silent: true },
   { freq: 180, type: 'triangle' },
   { freq: 250, type: 'square' },
   { freq: 70,  type: 'sine' }
@@ -166,11 +173,6 @@ let lastKeyStep = 0;
 // Colours and font from the course slides:
 // My own colours (same palette as week 3-6), on a beige background
 let offWhite, sage, deepSage, orangeRed, mustard, ink;
-
-
-function preload() {
-  song = loadSound("assets/song.wav");
-}
 
 
 function setup() {
@@ -199,6 +201,16 @@ function setup() {
   tickOsc.amp(tickEnv);
   tickOsc.start();
 
+  // Put the song parts together into one long pattern (16 slots per bar)
+  let allBars = [];
+  for (let part of songParts) {
+    for (let bar of part.bars) {
+      allBars.push(bar);
+      songBarNames.push(part.name);
+    }
+  }
+  patterns[5] = allBars.join("");
+
   makeButtons();
 }
 
@@ -209,7 +221,6 @@ function draw() {
   readSensor();
   updateTempo();
   playBeat();
-  updateSong();
   drawScreen();
 
   // Holding UP/DOWN keeps changing the tempo
@@ -414,66 +425,60 @@ function playBeat() {
   let slotLength = 60000 / bpm / 4;
 
   if (millis() >= nextSlotTime) {
-    playSlot(patterns[patternIndex].charAt(slot));
+    let p = patterns[patternIndex];
+    slot = slot % p.length;                      // in case the pattern just changed
+    playSlot(p.charAt(slot));
     if (slot % 4 === 0) beatFlash = 1;           // the step beat
 
-    slot = (slot + 1) % 16;
+    slot = (slot + 1) % p.length;                // 16 slots, or many more for the Song
     nextSlotTime = nextSlotTime + slotLength;    // adding keeps the tempo even
   }
 }
 
 function playSlot(hit) {
   let shape = shapes[shapeIndex];
+  let silent = feels[feelIndex].silent;   // Silent: only vibrate, no sound
+
+  // Every normal kick uses the SHAPE the user picked
+  if (hit === 'A' || hit === 'K' || hit === 'k') {
+    kickEnv.setADSR(shape.a, shape.d, shape.s, shape.r);
+  }
 
   if (hit === 'A') {
     kickEnv.setRange(0.9, 0);
-    kickEnv.play();
+    if (!silent) kickEnv.play();
     vibrate(shape.vib);
   }
   if (hit === 'K') {
     kickEnv.setRange(0.6, 0);
-    kickEnv.play();
+    if (!silent) kickEnv.play();
     vibrate(shape.vib);
   }
   if (hit === 'k') {
     kickEnv.setRange(0.3, 0);
-    kickEnv.play();
+    if (!silent) kickEnv.play();
     vibrate(40);
   }
   if (hit === 't') {
     tickEnv.setRange(0.5, 0);
-    tickEnv.play();
+    if (silent) vibrate(15);       // a tiny buzz instead of the tick sound
+    else tickEnv.play();
   }
   if (hit === 'T') {
     tickEnv.setRange(0.8, 0);
-    tickEnv.play();
+    if (silent) vibrate(30);
+    else tickEnv.play();
   }
-  if (hit === 'S') {
-    vibrate(shape.vib);   // the song is the sound, the phone marks the step
-  }
-}
-
-
-// Plays the song when BEAT is "Song", at the same tempo as the beat
-function updateSong() {
-  let songOn = running && patternNames[patternIndex] === "Song";
-
-  if (songOn && !song.isPlaying()) {
-    song.loop();
-    slot = 0;                    // start the step beat together with the song
-    nextSlotTime = millis();
-  }
-  if (!songOn && song.isPlaying()) {
-    song.stop();
-  }
-
-  // Speed: 170 BPM with a 160 BPM song = rate 1.06 (6% faster)
-  let newRate = round(bpm / songBpm * 100) / 100;
-  if (songOn && newRate !== songRate) {
-    songRate = newRate;
-    song.rate(songRate);
+  if (hit === 'L') {
+    // Long swell: slow attack, high sustain, long release
+    kickEnv.setADSR(0.12, 0.15, 0.6, 0.35);
+    kickEnv.setRange(0.8, 0);
+    if (!silent) kickEnv.play();
+    // The motor can't fade, so the swell is short buzzes that get longer: weak to strong
+    vibrate([20, 40, 40, 30, 80, 20, 140]);
   }
 }
+
 
 // Phone vibration (only Chrome on Android, iPhone ignores it)
 function vibrate(ms) {
@@ -553,15 +558,26 @@ function drawPattern(y) {
   let p = patterns[patternIndex];
   let gap = min(18, (width - 40) / 16);
   let left = width / 2 - 7.5 * gap;
+
+  // The Song is many bars long: show the bar that is playing, and its part name
+  let lastSlot = (slot + p.length - 1) % p.length;
+  let bar = floor(lastSlot / 16);
+  if (p.length > 16) {
+    noStroke();
+    fill(deepSage);
+    textSize(12);
+    text(songBarNames[bar] + "  |  bar " + (bar + 1) + " of " + songBarNames.length, width / 2, y - 18);
+  }
+
   for (let i = 0; i < 16; i++) {
-    let hit = p.charAt(i);
+    let hit = p.charAt(bar * 16 + i);
     let d = 3;
     if (hit === 'A') d = 12;
     if (hit === 'K') d = 9;
     if (hit === 'k') d = 6;
     if (hit === 't' || hit === 'T') d = 5;
-    if (hit === 'S') d = 9;
-    let current = running && i === (slot + 15) % 16;
+    if (hit === 'L') d = 14;
+    let current = running && bar * 16 + i === lastSlot;
     fill(current ? orangeRed : (i % 4 === 0 ? ink : sage));
     circle(left + i * gap, y, d);
   }
@@ -633,7 +649,10 @@ function buttonLabel(b) {
   if (b.id === "mode") return "MODE: " + mode;
   if (b.id === "beat") return "BEAT: " + patternNames[patternIndex];
   if (b.id === "shape") return "SHAPE: " + shapeNames[shapeIndex];
-  if (b.id === "feel") return "FEEL: " + feelNames[feelIndex] + " " + feels[feelIndex].freq + " Hz";
+  if (b.id === "feel") {
+    if (feels[feelIndex].silent) return "FEEL: Silent";
+    return "FEEL: " + feelNames[feelIndex] + " " + feels[feelIndex].freq + " Hz";
+  }
   if (b.id === "lock") return "LOCK";
   if (b.id === "sens-") return "SENS -";
   if (b.id === "sens+") return "SENS +";
