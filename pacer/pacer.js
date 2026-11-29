@@ -1,6 +1,6 @@
 // RUNNING PACER
 // Visual style: my own colours (week 3-6 palette) on a beige background, Gill Sans like the course slides.
-// The phone measures your steps with its motion sensor and plays a beat you can feel.
+// The phone measures your steps with its motion sensor and gives a beat you can feel (vibration, Chrome on Android).
 // FOLLOW mode: the beat follows your own step tempo (cadence).
 // PUSH mode:   the beat starts at your tempo and slowly gets faster, so you run faster.
 // RUN 20 mode: a 20-minute run with warm-up, two runs with walking breaks, a push and cool-down. The beat changes by itself,
@@ -11,7 +11,7 @@
 // Open it on the phone through https (e.g. upload to bysommer.dk) with Chrome.
 // Tap START once: this allows the sensors and the sound.
 // Laptop test: S = fake a step (tap it in your running rhythm), SPACE start/stop,
-// M mode, B next beat, A next shape, F next feel, L lock/unlock, UP/DOWN tempo, [ ] sensitivity.
+// M mode, B next beat, A next shape, L lock/unlock, UP/DOWN tempo, [ ] sensitivity.
 // LOCK: taps are ignored while running. Hold a finger on the screen for 1 second to unlock.
 //
 // One beat = one step. Each beat is split in 4 small slots, so a pattern
@@ -37,7 +37,6 @@
 //   textWidth(): https://v1.p5js.org/reference/p5/textWidth/
 //   p5.Oscillator: https://v1.p5js.org/reference/p5.sound/p5.Oscillator/
 //   p5.Oscillator.amp(): https://v1.p5js.org/reference/p5.Oscillator/amp/
-//   p5.Oscillator.setType(): https://v1.p5js.org/reference/p5.Oscillator/setType/
 //   p5.Envelope: https://v1.p5js.org/reference/p5.sound/p5.Envelope/
 //   p5.Envelope.setADSR(): https://v1.p5js.org/reference/p5.Envelope/setADSR/
 //   p5.Envelope.setRange(): https://v1.p5js.org/reference/p5.Envelope/setRange/
@@ -115,13 +114,10 @@ let tickOsc, tickEnv;
 // Beat patterns, 16 slots (4 steps). The step is always on slot 0, 4, 8, 12.
 // A = accent kick (strong), K = kick, k = soft kick, t = tick, T = strong tick, . = nothing
 // L = long swell (a slow ADSR that rises and fades, like a pad in music)
-let patternNames = ["Even", "Accent", "Heartbeat", "Kick + tick", "Groove", "Song"];
+let patternNames = ["Even", "Heartbeat", "Song"];
 let patterns = [
   "K...K...K...K...",   // one even pulse on every step (what we had before)
-  "A...K...K...K...",   // first step of 4 is stronger, like the 1 in music
   "Ak..Ak..Ak..Ak..",   // double hit: lub-dub
-  "K.t.K.t.K.t.K.t.",   // tick between the steps (off-beat)
-  "A.t.K.ttA.t.K.tT",   // mix: accents, ticks and small fills
   ""                    // Song: made from the parts below in setup()
 ];
 
@@ -137,33 +133,21 @@ let songParts = [
   { name: "Break",    bars: ["A...k...k...k...", "L...k...k...k..."] },
   { name: "Outro",    bars: ["K...K...k...k...", "K...k...k...k..."] }
 ];
-let songBarNames = [];    // the part name for each bar, to show on screen
 let patternIndex = 0;
 
 // ADSR shapes for the kick (times in seconds, sustain is a level 0-1)
-// Sharp and Soft are from adsrTest, Punch is new: fast start, short body.
-let shapeNames = ["Sharp", "Soft", "Punch"];
+// Sharp and Soft are from adsrTest.
+let shapeNames = ["Sharp", "Soft"];
 let shapes = [
   { a: 0.005, d: 0.08, s: 0.0, r: 0.05, vib: 70 },
-  { a: 0.06,  d: 0.1,  s: 0.3, r: 0.15, vib: 130 },
-  { a: 0.002, d: 0.15, s: 0.2, r: 0.1,  vib: 90 }
+  { a: 0.06,  d: 0.1,  s: 0.3, r: 0.15, vib: 130 }
 ];
 let shapeIndex = 0;
 
-// FEEL: the sound of the kick, depending on what plays it.
-// A phone speaker can't play deep bass (below about 200 Hz), so 70 Hz almost disappears on a phone.
-// Phone = a tone the phone speaker can play, Buzz = rough square wave that makes the phone buzz,
-// Bass = deep 70 Hz for an external speaker or headphones against the body.
-// Silent = no sound at all, only the phone's vibration motor (Android) and the screen.
-// The phone speaker can only make you feel something by playing a sound, so Phone and Buzz are loud.
-let feelNames = ["Silent", "Phone", "Buzz", "Bass"];
-let feels = [
-  { freq: 70,  type: 'sine', silent: true },
-  { freq: 180, type: 'triangle' },
-  { freq: 250, type: 'square' },
-  { freq: 70,  type: 'sine' }
-];
-let feelIndex = 0;
+// The beat is only vibration: the motor works even when the phone's volume is down.
+// Sound is off. Set useSound to true to also play the beat as a deep 70 Hz tone,
+// for headphones or a speaker held against the body (a phone speaker can't play 70 Hz).
+let useSound = false;
 
 let buttons = [];
 let locked = false;       // when true, taps on the buttons are ignored
@@ -191,8 +175,8 @@ function setup() {
   kickEnv = new p5.Envelope();
   kickOsc = new p5.Oscillator('sine');
   kickOsc.amp(kickEnv);
+  kickOsc.freq(70);
   kickOsc.start();
-  setFeel(0);
   setShape(0);
 
   // Tick: higher triangle tone with a very short envelope
@@ -208,10 +192,9 @@ function setup() {
   for (let part of songParts) {
     for (let bar of part.bars) {
       allBars.push(bar);
-      songBarNames.push(part.name);
     }
   }
-  patterns[5] = allBars.join("");
+  patterns[patterns.length - 1] = allBars.join("");   // the Song is the last pattern
 
   makeButtons();
 }
@@ -439,7 +422,7 @@ function playBeat() {
 
 function playSlot(hit) {
   let shape = shapes[shapeIndex];
-  let silent = feels[feelIndex].silent;   // Silent: only vibrate, no sound
+  let silent = !useSound;   // no sound: only vibrate
 
   // Every normal kick uses the SHAPE the user picked
   if (hit === 'A' || hit === 'K' || hit === 'k') {
@@ -587,7 +570,7 @@ function drawSettingsHint() {
   let L = screenLayout;
   fill(deepSage);
   textSize(13);
-  text("SETTINGS: change shape, feel and sensitivity below.", width / 2, L.circle - 10);
+  text("SETTINGS: change the shape and sensitivity below.", width / 2, L.circle - 10);
   text("Watch the graph while you tap SENS - / +.", width / 2, L.circle + 10);
 }
 
@@ -597,15 +580,9 @@ function drawPattern(y) {
   let gap = min(18, (width - 40) / 16);
   let left = width / 2 - 7.5 * gap;
 
-  // The Song is many bars long: show the bar that is playing, and its part name
+  // The Song is many bars long: show the bar that is playing
   let lastSlot = (slot + p.length - 1) % p.length;
   let bar = floor(lastSlot / 16);
-  if (p.length > 16) {
-    noStroke();
-    fill(deepSage);
-    textSize(12);
-    text(songBarNames[bar] + "  |  bar " + (bar + 1) + " of " + songBarNames.length, width / 2, y - 14);
-  }
 
   for (let i = 0; i < 16; i++) {
     let hit = p.charAt(bar * 16 + i);
@@ -626,7 +603,7 @@ function drawGraph(top, h) {
   let left = 20;
   let w = width - 40;
   let bottom = top + h;
-  let maxValue = threshold * 3;
+  let maxValue = 60;   // fixed scale: SENS moves the line, the spikes stay the same size
 
   noFill();
   stroke(sage);
@@ -654,7 +631,7 @@ function drawGraph(top, h) {
   fill(deepSage);
   textSize(12);
   textAlign(LEFT, TOP);
-  text("movement  |  sensitivity " + threshold, left, bottom + 4);
+  text("movement  |  step line at " + threshold, left, bottom + 4);
   textAlign(CENTER, CENTER);
 }
 
@@ -677,14 +654,13 @@ function makeButtons() {
   buttons.push({ id: "mode", group: "main", x: left, y: y, w: w, h: h, action: toggleMode });
   buttons.push({ id: "beat", group: "main", x: right, y: y, w: w, h: h, action: nextPattern });
   // Settings screen: the same places, other buttons
-  buttons.push({ id: "shape", group: "settings", x: left, y: y, w: w, h: h, action: nextShape });
-  buttons.push({ id: "feel", group: "settings", x: right, y: y, w: w, h: h, action: nextFeel });
+  buttons.push({ id: "shape", group: "settings", x: left, y: y, w: 2 * w + gap, h: h, action: nextShape });
 
   y = y + h + gap;
   buttons.push({ id: "settings", group: "main", x: left, y: y, w: w, h: h, action: () => showSettings = true });
   buttons.push({ id: "lock", group: "main", x: right, y: y, w: w, h: h, action: () => locked = true });
-  buttons.push({ id: "sens-", group: "settings", x: left, y: y, w: half, h: h, action: () => changeThreshold(-2) });
-  buttons.push({ id: "sens+", group: "settings", x: left + half + gap, y: y, w: half, h: h, action: () => changeThreshold(2) });
+  buttons.push({ id: "sens-", group: "settings", x: left, y: y, w: half, h: h, action: () => changeThreshold(2) });    // less sensitive: line goes up
+  buttons.push({ id: "sens+", group: "settings", x: left + half + gap, y: y, w: half, h: h, action: () => changeThreshold(-2) });   // more sensitive: line goes down
   buttons.push({ id: "done", group: "settings", x: right, y: y, w: w, h: h, action: () => showSettings = false });
 
   y = y + h + gap;
@@ -706,10 +682,6 @@ function buttonLabel(b) {
   if (b.id === "mode") return "MODE: " + mode;
   if (b.id === "beat") return "BEAT: " + patternNames[patternIndex];
   if (b.id === "shape") return "SHAPE: " + shapeNames[shapeIndex];
-  if (b.id === "feel") {
-    if (feels[feelIndex].silent) return "FEEL: Silent";
-    return "FEEL: " + feelNames[feelIndex] + " " + feels[feelIndex].freq + " Hz";
-  }
   if (b.id === "lock") return "LOCK";
   if (b.id === "settings") return "SETTINGS";
   if (b.id === "done") return "DONE";
@@ -781,10 +753,9 @@ function keyPressed() {
   if (key === 'm' || key === 'M') toggleMode();
   if (key === 'b' || key === 'B') nextPattern();
   if (key === 'a' || key === 'A') nextShape();
-  if (key === 'f' || key === 'F') nextFeel();
   if (key === 'l' || key === 'L') locked = !locked;
-  if (key === '[') changeThreshold(-2);
-  if (key === ']') changeThreshold(2);
+  if (key === '[') changeThreshold(2);    // less sensitive
+  if (key === ']') changeThreshold(-2);   // more sensitive
   if (keyCode === UP_ARROW) changeBpm(5);
   if (keyCode === DOWN_ARROW) changeBpm(-5);
   lastKeyStep = millis();
@@ -838,16 +809,6 @@ function startPush() {
 
 function nextPattern() {
   patternIndex = (patternIndex + 1) % patterns.length;
-}
-
-function nextFeel() {
-  setFeel((feelIndex + 1) % feels.length);
-}
-
-function setFeel(i) {
-  feelIndex = i;
-  kickOsc.setType(feels[i].type);
-  kickOsc.freq(feels[i].freq);
 }
 
 function nextShape() {
