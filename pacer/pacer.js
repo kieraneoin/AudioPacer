@@ -167,6 +167,8 @@ let feelIndex = 0;
 
 let buttons = [];
 let locked = false;       // when true, taps on the buttons are ignored
+let showSettings = false; // true = the settings buttons are showing
+let screenLayout;         // y positions for everything, from makeLayout()
 let pressStart = 0;       // when the finger went down, to measure a long press
 let lastKeyStep = 0;
 
@@ -489,37 +491,38 @@ function vibrate(ms) {
 // ---------- Screen ----------
 
 function drawScreen() {
+  let L = screenLayout;
   textAlign(CENTER, CENTER);
   noStroke();
 
   // Title like the slides: key word in orange-red capitals, the rest in ink
-  textSize(26);
+  textSize(22);
   let word1 = "RUNNING ";
   let word2 = "Pacer";
   let titleX = width / 2 - textWidth(word1 + word2) / 2;
   textAlign(LEFT, CENTER);
   fill(orangeRed);
-  text(word1, titleX, 40);
+  text(word1, titleX, L.title);
   fill(ink);
-  text(word2, titleX + textWidth(word1), 40);
+  text(word2, titleX + textWidth(word1), L.title);
   textAlign(CENTER, CENTER);
 
   // Beat tempo and your tempo
-  textSize(56);
-  text(round(bpm), width / 2 - width * 0.22, 110);
-  text(cadence > 0 ? round(cadence) : "-", width / 2 + width * 0.22, 110);
-  textSize(14);
+  textSize(44);
+  text(round(bpm), width * 0.28, L.numbers);
+  text(cadence > 0 ? round(cadence) : "-", width * 0.72, L.numbers);
+  textSize(12);
   fill(deepSage);
-  text("BEAT (BPM)", width / 2 - width * 0.22, 150);
-  text("YOU (steps/min)", width / 2 + width * 0.22, 150);
+  text("BEAT (BPM)", width * 0.28, L.numbers + 32);
+  text("YOU (steps/min)", width * 0.72, L.numbers + 32);
 
-  // Mode info
+  // Mode info (short, so it fits on small phones)
   fill(ink);
-  textSize(16);
+  textSize(14);
   let info = "Follow: the beat follows your steps";
   if (mode === "PUSH") {
     let left = round((pushEvery - (millis() - lastPush)) / 1000);
-    info = "Push: start " + pushStartBpm + "  goal " + (pushStartBpm + pushMax);
+    info = "Push: " + pushStartBpm + " to " + (pushStartBpm + pushMax);
     if (running) info = info + "  |  faster in " + max(left, 0) + " s";
     if (waitingForRunner) info = "Push: waiting for you to catch up";
   }
@@ -527,21 +530,24 @@ function drawScreen() {
     info = "20 min run: press START";
     if (phaseIndex >= 0) info = plan[phaseIndex].name + "  |  " + timeLeftInPhase() + " left";
     if (programDone) info = "Done! 20 minutes. Well run.";
-    drawProgram(205);
+    drawProgram(L.info + 16);
   }
-  text(info, width / 2, 185);
+  fill(ink);
+  text(info, width / 2, L.info);
 
+  if (showSettings) {
+    drawSettingsHint();
+  } else {
+    // Circle that jumps on each step beat (never bigger than the space it has)
+    let size = L.circleMax * (0.55 + beatFlash * 0.45);
+    beatFlash = max(beatFlash - 0.08, 0);
+    noStroke();
+    fill(running ? orangeRed : sage);
+    circle(width / 2, L.circle, size);
+  }
 
-  // Circle that jumps on each step beat
-  let size = 70 + beatFlash * 70;
-  beatFlash = max(beatFlash - 0.08, 0);
-  fill(running ? orangeRed : sage);
-  circle(width / 2, height * 0.38, size);
-
-  // Small dots for the 16 slots in the pattern
-  drawPattern(height * 0.5 - 14);   // just above the graph
-
-  drawGraph(height * 0.5, height * 0.12);
+  drawPattern(L.dots);
+  drawGraph(L.graphTop, L.graphH);
   drawButtons();
 
   // The whole screen flashes when a new part starts (for people who can't hear a signal)
@@ -551,6 +557,38 @@ function drawScreen() {
     rect(0, 0, width, height);
     phaseFlash = max(phaseFlash - 0.01, 0);
   }
+}
+
+// Where everything goes on the screen. Worked out from the top and the bottom,
+// so nothing overlaps on small phones. Runs in setup() and when the window changes size.
+function makeLayout() {
+  let L = {};
+  L.title = 28;
+  L.numbers = 74;
+  L.info = 132;
+  L.buttonH = 42;
+  L.gap = 8;
+  // Buttons: 3 rows at the bottom (the last one a bit taller)
+  L.buttonsTop = height - (3 * L.buttonH + 2 * L.gap + 10) - 14;
+  // The graph sits above the buttons, the dots above the graph
+  L.graphH = constrain((L.buttonsTop - 160) * 0.28, 36, 80);
+  L.graphTop = L.buttonsTop - 22 - L.graphH;
+  L.dots = L.graphTop - 12;
+  // The circle gets the space that is left between the info line and the dots
+  let top = L.info + 30;
+  let bottom = L.dots - 30;
+  L.circle = (top + bottom) / 2;
+  L.circleMax = constrain(bottom - top, 20, 130);
+  screenLayout = L;
+}
+
+// When SETTINGS is open, the circle is replaced by a short explanation
+function drawSettingsHint() {
+  let L = screenLayout;
+  fill(deepSage);
+  textSize(13);
+  text("SETTINGS: change shape, feel and sensitivity below.", width / 2, L.circle - 10);
+  text("Watch the graph while you tap SENS - / +.", width / 2, L.circle + 10);
 }
 
 // Shows the pattern: big dots = kicks, small dots = ticks, the current slot is orange-red
@@ -566,7 +604,7 @@ function drawPattern(y) {
     noStroke();
     fill(deepSage);
     textSize(12);
-    text(songBarNames[bar] + "  |  bar " + (bar + 1) + " of " + songBarNames.length, width / 2, y - 18);
+    text(songBarNames[bar] + "  |  bar " + (bar + 1) + " of " + songBarNames.length, width / 2, y - 14);
   }
 
   for (let i = 0; i < 16; i++) {
@@ -624,25 +662,44 @@ function drawGraph(top, h) {
 // ---------- Buttons ----------
 
 function makeButtons() {
+  makeLayout();
+  let L = screenLayout;
   buttons = [];
-  let gap = 10;
-  let w = min(150, (width - 30) / 2);
-  let h = 42;
+  let gap = L.gap;
+  let h = L.buttonH;
+  let w = min(160, (width - 30) / 2);
   let left = width / 2 - w - gap / 2;
   let right = width / 2 + gap / 2;
-  let y = height * 0.64;
+  let half = (w - gap) / 2;
+  let y = L.buttonsTop;
 
-  buttons.push({ id: "mode", x: left, y: y, w: w, h: h, action: toggleMode });
-  buttons.push({ id: "beat", x: right, y: y, w: w, h: h, action: nextPattern });
+  // Main screen: only the buttons you need while running
+  buttons.push({ id: "mode", group: "main", x: left, y: y, w: w, h: h, action: toggleMode });
+  buttons.push({ id: "beat", group: "main", x: right, y: y, w: w, h: h, action: nextPattern });
+  // Settings screen: the same places, other buttons
+  buttons.push({ id: "shape", group: "settings", x: left, y: y, w: w, h: h, action: nextShape });
+  buttons.push({ id: "feel", group: "settings", x: right, y: y, w: w, h: h, action: nextFeel });
+
   y = y + h + gap;
-  buttons.push({ id: "shape", x: left, y: y, w: w, h: h, action: nextShape });
-  buttons.push({ id: "sens-", x: right, y: y, w: (w - gap) / 2, h: h, action: () => changeThreshold(-2) });
-  buttons.push({ id: "sens+", x: right + (w + gap) / 2, y: y, w: (w - gap) / 2, h: h, action: () => changeThreshold(2) });
+  buttons.push({ id: "settings", group: "main", x: left, y: y, w: w, h: h, action: () => showSettings = true });
+  buttons.push({ id: "lock", group: "main", x: right, y: y, w: w, h: h, action: () => locked = true });
+  buttons.push({ id: "sens-", group: "settings", x: left, y: y, w: half, h: h, action: () => changeThreshold(-2) });
+  buttons.push({ id: "sens+", group: "settings", x: left + half + gap, y: y, w: half, h: h, action: () => changeThreshold(2) });
+  buttons.push({ id: "done", group: "settings", x: right, y: y, w: w, h: h, action: () => showSettings = false });
+
   y = y + h + gap;
-  buttons.push({ id: "feel", x: left, y: y, w: w, h: h, action: nextFeel });
-  buttons.push({ id: "lock", x: right, y: y, w: w, h: h, action: () => locked = true });
-  y = y + h + gap;
-  buttons.push({ id: "start", x: left, y: y, w: 2 * w + gap, h: h + 10, action: toggleRunning });
+  buttons.push({ id: "start", group: "both", x: left, y: y, w: 2 * w + gap, h: h + 10, action: toggleRunning });
+}
+
+// Only the buttons for the screen that is showing (main or settings)
+function visibleButtons() {
+  let list = [];
+  for (let b of buttons) {
+    if (b.group === "both") list.push(b);
+    if (b.group === "main" && !showSettings) list.push(b);
+    if (b.group === "settings" && showSettings) list.push(b);
+  }
+  return list;
 }
 
 function buttonLabel(b) {
@@ -654,18 +711,21 @@ function buttonLabel(b) {
     return "FEEL: " + feelNames[feelIndex] + " " + feels[feelIndex].freq + " Hz";
   }
   if (b.id === "lock") return "LOCK";
+  if (b.id === "settings") return "SETTINGS";
+  if (b.id === "done") return "DONE";
   if (b.id === "sens-") return "SENS -";
   if (b.id === "sens+") return "SENS +";
   if (b.id === "start") return running ? "STOP" : "START";
 }
 
 function drawButtons() {
-  textSize(15);
-  for (let b of buttons) {
-    let active = (b.id === "start" && running);
+  textSize(14);
+  let list = visibleButtons();
+  for (let b of list) {
+    let active = (b.id === "start" && running) || (b.id === "done");
     // Thin outline, like the minimal slides
     strokeWeight(1);
-    fill(active ? orangeRed : offWhite);   // selected button is filled orange-red
+    fill(active ? orangeRed : offWhite);   // active button is filled orange-red
     stroke(ink);
     rect(b.x, b.y, b.w, b.h, 4);
     noStroke();
@@ -675,17 +735,17 @@ function drawButtons() {
 
   // When locked: cover the buttons and show how to unlock
   if (locked) {
-    let first = buttons[0];
-    let last = buttons[buttons.length - 1];
+    let first = list[0];
+    let last = list[list.length - 1];
     noStroke();
     fill(red(offWhite), green(offWhite), blue(offWhite), 245);   // almost solid beige
     rect(0, first.y - 6, width, last.y + last.h - first.y + 12);
     fill(ink);
     textSize(18);
-    text("LOCKED", width / 2, first.y + 40);
+    text("LOCKED", width / 2, first.y + 30);
     fill(deepSage);
-    textSize(14);
-    text("Hold a finger on the screen for 1 second to unlock", width / 2, first.y + 70);
+    textSize(13);
+    text("Hold a finger on the screen for 1 second to unlock", width / 2, first.y + 58);
   }
 }
 
@@ -694,9 +754,10 @@ function mousePressed() {
   pressStart = millis();
   if (locked) return false;   // ignore taps while locked
 
-  for (let b of buttons) {
+  for (let b of visibleButtons()) {
     if (mouseX > b.x && mouseX < b.x + b.w && mouseY > b.y && mouseY < b.y + b.h) {
       b.action();
+      return false;           // only one button per tap
     }
   }
   return false;  // stops the page from scrolling and double events on phones
