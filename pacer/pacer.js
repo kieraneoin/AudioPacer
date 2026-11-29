@@ -9,7 +9,8 @@
 // Open it on the phone through https (e.g. upload to bysommer.dk) with Chrome.
 // Tap START once: this allows the sensors and the sound.
 // Laptop test: S = fake a step (tap it in your running rhythm), SPACE start/stop,
-// M mode, B next beat, A next shape, UP/DOWN tempo, [ ] sensitivity.
+// M mode, B next beat, A next shape, F next feel, L lock/unlock, UP/DOWN tempo, [ ] sensitivity.
+// LOCK: taps are ignored while running. Hold a finger on the screen for 1 second to unlock.
 //
 // One beat = one step. Each beat is split in 4 small slots, so a pattern
 // is 16 slots long (4 steps).
@@ -26,16 +27,25 @@
 //   constrain(): https://v1.p5js.org/reference/p5/constrain/
 //   map(): https://v1.p5js.org/reference/p5/map/
 //   round(): https://v1.p5js.org/reference/p5/round/
+//   red() / green() / blue(): https://v1.p5js.org/reference/p5/red/
 //   textFont(): https://v1.p5js.org/reference/p5/textFont/
 //   textWidth(): https://v1.p5js.org/reference/p5/textWidth/
 //   p5.Oscillator: https://v1.p5js.org/reference/p5.sound/p5.Oscillator/
 //   p5.Oscillator.amp(): https://v1.p5js.org/reference/p5.Oscillator/amp/
+//   p5.Oscillator.setType(): https://v1.p5js.org/reference/p5.Oscillator/setType/
 //   p5.Envelope: https://v1.p5js.org/reference/p5.sound/p5.Envelope/
 //   p5.Envelope.setADSR(): https://v1.p5js.org/reference/p5.Envelope/setADSR/
 //   p5.Envelope.setRange(): https://v1.p5js.org/reference/p5.Envelope/setRange/
 //   p5.Envelope.play(): https://v1.p5js.org/reference/p5.Envelope/play/
 //   userStartAudio(): https://v1.p5js.org/reference/p5/userStartAudio/
+//   loadSound(): https://v1.p5js.org/reference/p5/loadSound/
+//   p5.SoundFile.loop(): https://v1.p5js.org/reference/p5.SoundFile/loop/
+//   p5.SoundFile.rate(): https://v1.p5js.org/reference/p5.SoundFile/rate/
+//   p5.SoundFile.isPlaying(): https://v1.p5js.org/reference/p5.SoundFile/isPlaying/
+//   p5.SoundFile.stop(): https://v1.p5js.org/reference/p5.SoundFile/stop/
+// Song: assets/song.wav is an original loop at 160 BPM, made with code (assets/make_song.py, written with AI).
 //   mousePressed() (also runs on a tap on the phone): https://v1.p5js.org/reference/p5/mousePressed/
+//   mouseReleased() (also runs when the finger lifts): https://v1.p5js.org/reference/p5/mouseReleased/
 //   beginShape() / vertex(): https://v1.p5js.org/reference/p5/beginShape/
 //   String.charAt() (plain JavaScript): https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/charAt
 // Not p5:
@@ -83,32 +93,59 @@ let tickOsc, tickEnv;
 
 // Beat patterns, 16 slots (4 steps). The step is always on slot 0, 4, 8, 12.
 // A = accent kick (strong), K = kick, k = soft kick, t = tick, T = strong tick, . = nothing
-let patternNames = ["Even", "Accent", "Heartbeat", "Kick + tick", "Groove"];
+// S = the song plays instead, and the phone only vibrates on the step
+let patternNames = ["Even", "Accent", "Heartbeat", "Kick + tick", "Groove", "Song"];
 let patterns = [
   "K...K...K...K...",   // one even pulse on every step (what we had before)
   "A...K...K...K...",   // first step of 4 is stronger, like the 1 in music
   "Ak..Ak..Ak..Ak..",   // double hit: lub-dub
   "K.t.K.t.K.t.K.t.",   // tick between the steps (off-beat)
-  "A.t.K.ttA.t.K.tT"    // mix: accents, ticks and small fills
+  "A.t.K.ttA.t.K.tT",   // mix: accents, ticks and small fills
+  "S...S...S...S..."    // a real song, sped up or slowed down to the runner's tempo
 ];
+
+// ---------- Song ----------
+
+let song;
+let songBpm = 160;        // the tempo the song was made in
+let songRate = 1;         // 1 = normal speed, 1.1 = 10% faster
 let patternIndex = 0;
 
 // ADSR shapes for the kick (times in seconds, sustain is a level 0-1)
 // Sharp and Soft are from adsrTest, Punch is new: fast start, short body.
 let shapeNames = ["Sharp", "Soft", "Punch"];
 let shapes = [
-  { a: 0.005, d: 0.08, s: 0.0, r: 0.05, vib: 40 },
-  { a: 0.06,  d: 0.1,  s: 0.3, r: 0.15, vib: 100 },
-  { a: 0.002, d: 0.15, s: 0.2, r: 0.1,  vib: 60 }
+  { a: 0.005, d: 0.08, s: 0.0, r: 0.05, vib: 70 },
+  { a: 0.06,  d: 0.1,  s: 0.3, r: 0.15, vib: 130 },
+  { a: 0.002, d: 0.15, s: 0.2, r: 0.1,  vib: 90 }
 ];
 let shapeIndex = 0;
 
+// FEEL: the sound of the kick, depending on what plays it.
+// A phone speaker can't play deep bass (below about 200 Hz), so 70 Hz almost disappears on a phone.
+// Phone = a tone the phone speaker can play, Buzz = rough square wave that makes the phone buzz,
+// Bass = deep 70 Hz for an external speaker or headphones against the body.
+let feelNames = ["Phone", "Buzz", "Bass"];
+let feels = [
+  { freq: 180, type: 'triangle' },
+  { freq: 250, type: 'square' },
+  { freq: 70,  type: 'sine' }
+];
+let feelIndex = 0;
+
 let buttons = [];
+let locked = false;       // when true, taps on the buttons are ignored
+let pressStart = 0;       // when the finger went down, to measure a long press
 let lastKeyStep = 0;
 
 // Colours and font from the course slides:
 // My own colours (same palette as week 3-6), on a beige background
 let offWhite, sage, deepSage, orangeRed, mustard, ink;
+
+
+function preload() {
+  song = loadSound("assets/song.wav");
+}
 
 
 function setup() {
@@ -124,14 +161,14 @@ function setup() {
   // Kick: low sine tone, the envelope controls its volume (like adsrTest)
   kickEnv = new p5.Envelope();
   kickOsc = new p5.Oscillator('sine');
-  kickOsc.freq(70);
   kickOsc.amp(kickEnv);
   kickOsc.start();
+  setFeel(0);
   setShape(0);
 
   // Tick: higher triangle tone with a very short envelope
   tickEnv = new p5.Envelope();
-  tickEnv.setADSR(0.002, 0.03, 0.0, 0.03);
+  tickEnv.setADSR(0.002, 0.05, 0.0, 0.04);   // a bit longer, so it is easier to notice
   tickOsc = new p5.Oscillator('triangle');
   tickOsc.freq(400);
   tickOsc.amp(tickEnv);
@@ -147,6 +184,7 @@ function draw() {
   readSensor();
   updateTempo();
   playBeat();
+  updateSong();
   drawScreen();
 
   // Holding UP/DOWN keeps changing the tempo
@@ -282,15 +320,40 @@ function playSlot(hit) {
   if (hit === 'k') {
     kickEnv.setRange(0.3, 0);
     kickEnv.play();
-    vibrate(25);
+    vibrate(40);
   }
   if (hit === 't') {
-    tickEnv.setRange(0.2, 0);
+    tickEnv.setRange(0.5, 0);
     tickEnv.play();
   }
   if (hit === 'T') {
-    tickEnv.setRange(0.4, 0);
+    tickEnv.setRange(0.8, 0);
     tickEnv.play();
+  }
+  if (hit === 'S') {
+    vibrate(shape.vib);   // the song is the sound, the phone marks the step
+  }
+}
+
+
+// Plays the song when BEAT is "Song", at the same tempo as the beat
+function updateSong() {
+  let songOn = running && patternNames[patternIndex] === "Song";
+
+  if (songOn && !song.isPlaying()) {
+    song.loop();
+    slot = 0;                    // start the step beat together with the song
+    nextSlotTime = millis();
+  }
+  if (!songOn && song.isPlaying()) {
+    song.stop();
+  }
+
+  // Speed: 170 BPM with a 160 BPM song = rate 1.06 (6% faster)
+  let newRate = round(bpm / songBpm * 100) / 100;
+  if (songOn && newRate !== songRate) {
+    songRate = newRate;
+    song.rate(songRate);
   }
 }
 
@@ -346,7 +409,7 @@ function drawScreen() {
   circle(width / 2, height * 0.36, size);
 
   // Small dots for the 16 slots in the pattern
-  drawPattern(height * 0.36 + 95);
+  drawPattern(height * 0.5 - 14);   // just above the graph
 
   drawGraph(height * 0.5, height * 0.12);
   drawButtons();
@@ -364,6 +427,7 @@ function drawPattern(y) {
     if (hit === 'K') d = 9;
     if (hit === 'k') d = 6;
     if (hit === 't' || hit === 'T') d = 5;
+    if (hit === 'S') d = 9;
     let current = running && i === (slot + 15) % 16;
     fill(current ? orangeRed : (i % 4 === 0 ? ink : sage));
     circle(left + i * gap, y, d);
@@ -414,10 +478,10 @@ function makeButtons() {
   buttons = [];
   let gap = 10;
   let w = min(150, (width - 30) / 2);
-  let h = 46;
+  let h = 42;
   let left = width / 2 - w - gap / 2;
   let right = width / 2 + gap / 2;
-  let y = height * 0.66;
+  let y = height * 0.64;
 
   buttons.push({ id: "mode", x: left, y: y, w: w, h: h, action: toggleMode });
   buttons.push({ id: "beat", x: right, y: y, w: w, h: h, action: nextPattern });
@@ -426,6 +490,9 @@ function makeButtons() {
   buttons.push({ id: "sens-", x: right, y: y, w: (w - gap) / 2, h: h, action: () => changeThreshold(-2) });
   buttons.push({ id: "sens+", x: right + (w + gap) / 2, y: y, w: (w - gap) / 2, h: h, action: () => changeThreshold(2) });
   y = y + h + gap;
+  buttons.push({ id: "feel", x: left, y: y, w: w, h: h, action: nextFeel });
+  buttons.push({ id: "lock", x: right, y: y, w: w, h: h, action: () => locked = true });
+  y = y + h + gap;
   buttons.push({ id: "start", x: left, y: y, w: 2 * w + gap, h: h + 10, action: toggleRunning });
 }
 
@@ -433,6 +500,8 @@ function buttonLabel(b) {
   if (b.id === "mode") return "MODE: " + mode;
   if (b.id === "beat") return "BEAT: " + patternNames[patternIndex];
   if (b.id === "shape") return "SHAPE: " + shapeNames[shapeIndex];
+  if (b.id === "feel") return "FEEL: " + feelNames[feelIndex] + " " + feels[feelIndex].freq + " Hz";
+  if (b.id === "lock") return "LOCK";
   if (b.id === "sens-") return "SENS -";
   if (b.id === "sens+") return "SENS +";
   if (b.id === "start") return running ? "STOP" : "START";
@@ -451,16 +520,42 @@ function drawButtons() {
     fill(active ? offWhite : ink);
     text(buttonLabel(b), b.x + b.w / 2, b.y + b.h / 2);
   }
+
+  // When locked: cover the buttons and show how to unlock
+  if (locked) {
+    let first = buttons[0];
+    let last = buttons[buttons.length - 1];
+    noStroke();
+    fill(red(offWhite), green(offWhite), blue(offWhite), 245);   // almost solid beige
+    rect(0, first.y - 6, width, last.y + last.h - first.y + 12);
+    fill(ink);
+    textSize(18);
+    text("LOCKED", width / 2, first.y + 40);
+    fill(deepSage);
+    textSize(14);
+    text("Hold a finger on the screen for 1 second to unlock", width / 2, first.y + 70);
+  }
 }
 
 function mousePressed() {
   allowSensorsAndSound();
+  pressStart = millis();
+  if (locked) return false;   // ignore taps while locked
+
   for (let b of buttons) {
     if (mouseX > b.x && mouseX < b.x + b.w && mouseY > b.y && mouseY < b.y + b.h) {
       b.action();
     }
   }
   return false;  // stops the page from scrolling and double events on phones
+}
+
+// A long press (1 second or more) unlocks the screen
+function mouseReleased() {
+  if (locked && millis() - pressStart >= 1000) {
+    locked = false;
+  }
+  return false;
 }
 
 
@@ -473,6 +568,8 @@ function keyPressed() {
   if (key === 'm' || key === 'M') toggleMode();
   if (key === 'b' || key === 'B') nextPattern();
   if (key === 'a' || key === 'A') nextShape();
+  if (key === 'f' || key === 'F') nextFeel();
+  if (key === 'l' || key === 'L') locked = !locked;
   if (key === '[') changeThreshold(-2);
   if (key === ']') changeThreshold(2);
   if (keyCode === UP_ARROW) changeBpm(5);
@@ -524,6 +621,16 @@ function startPush() {
 
 function nextPattern() {
   patternIndex = (patternIndex + 1) % patterns.length;
+}
+
+function nextFeel() {
+  setFeel((feelIndex + 1) % feels.length);
+}
+
+function setFeel(i) {
+  feelIndex = i;
+  kickOsc.setType(feels[i].type);
+  kickOsc.freq(feels[i].freq);
 }
 
 function nextShape() {
