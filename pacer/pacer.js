@@ -16,18 +16,17 @@ let beatSize = 0;         // the circle jumps up on each beat, then gets smaller
 
 let patternNames = ["Even", "Heartbeat", "Random"];   // the names on the BEAT button
 let patterns = [                              // a list of texts, one for each pattern
-  "K...K...K...K...",     // Even: one buzz on every step
-  "Ak..Ak..Ak..Ak..",     // Heartbeat: two buzzes, lub-dub
+  "L...L...L...L...",     // Even: one long buzz on every step
+  "LS..LS..LS..LS..",     // Heartbeat: a long and a short buzz, lub-dub
   ""                      // Random: a new random bar is made in randomBar()
 ];
 let patternNumber = 0;    // which pattern is playing (0 = Even)
 let slot = 0;             // which slot of the pattern we are on
 let lastSlot = 0;         // when the last slot played (millis)
 
-// SHAPE: Sharp and Soft come from adsrTest. With only vibration, the shape is how long the buzz is.
-let shapeNames = ["Sharp", "Soft"];           // the names on the SHAPE button
-let shapeMs    = [70, 130];   // ms: Sharp = a short buzz, Soft = a longer buzz
-let shapeNumber = 0;                          // which shape is chosen (0 = Sharp)
+// The phone motor can only be on or off, so a buzz can only be short or long
+let shortMs = 40;         // ms: a short buzz
+let longMs  = 120;        // ms: a long buzz
 
 // ---------- VARIABLES: this is for the screen, LOCK and the graph ----------
 let showSettings = false; // true = the settings buttons are showing
@@ -218,27 +217,22 @@ function playBeat() {
 
 // A random bar of 16 slots for the Random beat.
 // The step (slot 0, 4, 8, 12) is always a buzz, so the runner can keep the tempo.
-// Between the steps: a soft buzz, a tiny buzz or nothing ("." twice = nothing is more likely).
+// Between the steps: a short buzz or nothing ("." twice = nothing is more likely).
 // random() with a list picks one thing from the list. Like random() in my week 3 sketch.
 // Reference: https://v1.p5js.org/reference/p5/random/
 function randomBar() {
   let bar = "";                               // start with an empty text
   for (let i = 0; i < 16; i++) {              // 16 slots
-    if (i % 4 == 0) bar = bar + "K";          // the step: a buzz
-    else bar = bar + random(["k", "t", ".", "."]);   // between the steps: random
+    if (i % 4 == 0) bar = bar + "L";          // the step: a long buzz
+    else bar = bar + random(["S", ".", "."]);   // between the steps: random
   }
   return bar;                                 // give the new bar back
 }
 
 // One letter of the pattern = one buzz. From our group version.
 function playLetter(letter) {
-  let ms = shapeMs[shapeNumber];           // Sharp or Soft
-  if (letter == "A") vibrate(ms + 40);     // strong: a longer buzz
-  if (letter == "K") vibrate(ms);          // normal
-  if (letter == "k") vibrate(40);          // soft
-  if (letter == "T") vibrate(30);          // small
-  if (letter == "t") vibrate(15);          // tiny
-  if (letter == "L") vibrate([20, 40, 40, 30, 80, 20, 140]);   // a swell: short buzzes that get longer
+  if (letter == "L") vibrate(longMs);      // L = a long buzz
+  if (letter == "S") vibrate(shortMs);     // S = a short buzz
   // "." = nothing
 }
 
@@ -311,7 +305,6 @@ function drawScreen() {
     drawButton("SETTINGS", 20, height - 130, half);
     drawButton("LOCK", 30 + half, height - 130, half);
   } else {
-    drawButton("SHAPE: " + shapeNames[shapeNumber], 20, height - 190, width - 40);   // one wide button
     drawButton("SENS -", 20, height - 130, (half - 10) / 2);   // two small buttons
     drawButton("SENS +", 30 + (half - 10) / 2, height - 130, (half - 10) / 2);
     drawButton("DONE", 30 + half, height - 130, half);   // back to the main screen
@@ -372,16 +365,14 @@ function inside(x, y, w) {
 }
 
 // The 16 slots of the pattern as dots, like the 4 beats in my week 13 sketch.
-// A bigger letter = a bigger dot. The slot that is playing is orange-red.
+// A long buzz = a big dot, a short buzz = a small dot. The slot that is playing is orange-red.
 function drawPattern(y) {
   let pattern = patterns[patternNumber];      // the pattern that is chosen
   for (let i = 0; i < 16; i++) {              // 16 dots
     let letter = pattern.charAt(i);           // the letter for this dot (charAt, see playBeat)
     let d = 3;                             // "." = a tiny dot
-    if (letter == "A" || letter == "L") d = 13;   // || means or. Strong = big
-    if (letter == "K") d = 9;
-    if (letter == "k") d = 6;
-    if (letter == "t" || letter == "T") d = 5;
+    if (letter == "L") d = 12;             // long buzz = big
+    if (letter == "S") d = 7;              // short buzz = small
     fill(sage);                               // green
     if (i % 4 == 0) fill(ink);             // the steps are dark
     if (running && i == slot - 1) fill(orangeRed);   // the slot that is playing
@@ -437,7 +428,6 @@ function mousePressed() {
     if (inside(20, height - 130, half)) showSettings = true;              // SETTINGS
     if (inside(30 + half, height - 130, half)) locked = true;             // LOCK
   } else {
-    if (inside(20, height - 190, width - 40)) nextShape();                // SHAPE
     if (inside(20, height - 130, (half - 10) / 2)) threshold = threshold + 2;                 // SENS -: a step must be harder
     if (inside(30 + (half - 10) / 2, height - 130, (half - 10) / 2)) threshold = threshold - 2;   // SENS +: a step can be softer
     if (inside(30 + half, height - 130, half)) showSettings = false;      // DONE
@@ -475,7 +465,6 @@ function keyPressed() {
   if (key == "[") threshold = threshold + 2;   // a step must be harder
   if (key == "]") threshold = threshold - 2;   // a step can be softer
   if (key == "b" || key == "B") nextPattern();
-  if (key == "a" || key == "A") nextShape();
   if (key == "l" || key == "L") locked = true;   // lock (hold the mouse 1 second to unlock)
   threshold = constrain(threshold, 3, 40);    // keep it between 3 and 40
 }
@@ -504,12 +493,6 @@ function nextPattern() {
   patternNumber = patternNumber + 1;          // the next pattern
   if (patternNumber >= patterns.length) patternNumber = 0;   // after the last, start at 0
   slot = 0;                                   // start the pattern from the beginning
-}
-
-// SHAPE: Sharp or Soft
-function nextShape() {
-  shapeNumber = shapeNumber + 1;
-  if (shapeNumber >= shapeNames.length) shapeNumber = 0;
 }
 
 function nextMode() {
