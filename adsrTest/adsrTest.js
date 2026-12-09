@@ -16,12 +16,6 @@
 // - textFont(): https://v1.p5js.org/reference/p5/textFont/
 // - textWidth(): https://v1.p5js.org/reference/p5/textWidth/
 // - Builds on our first sketch lydKoncept (oscillator with 80/180/400 Hz).
-//
-// ADSR = Attack, Decay, Sustain, Release:
-// - Attack:  seconds to go from silent to full volume
-// - Decay:   seconds to fall from full volume down to the sustain level
-// - Sustain: the level it stays at (0-1), not a time
-// - Release: seconds to fade from the sustain level to silent
 
 
 // ---------- Envelope settings (same setup as the reference example) ----------
