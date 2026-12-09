@@ -1,27 +1,7 @@
 // RUNNING PACER - for deaf and hard-of-hearing runners
-// The phone counts your steps with its motion sensor, and gives you a beat you can FEEL (vibration).
-//
-// Three modes (tap MODE to change):
-//   FOLLOW = the beat follows your own step tempo
-//   PUSH   = the beat starts at your tempo and gets a little faster every 15 seconds
-//   RUN 20 = a 20-minute run: warm-up, two runs with walking breaks, a push and a cool-down
-//
-// More buttons:
-//   BEAT     = Even, Heartbeat or Random: the pattern of buzzes
-//   SETTINGS = SHAPE (Sharp or Soft buzz) and SENS - / SENS + (how hard a step must be)
-//   LOCK     = the buttons stop working, so they are not pressed in the pocket. Hold 1 second to unlock.
-//   The graph shows the movement of the phone, the step line, and a dot for every step.
-//
-// How to run: open www.bysommer.dk/pacer/ on an Android phone in Chrome, and tap START.
-// Laptop test: S = a fake step (tap it in a running rhythm), SPACE = start/stop, M = mode,
-//              UP/DOWN = tempo, [ and ] = how hard a step must be,
-//              B = beat, A = shape, L = lock.
-
-
 // Parts were expanded with AI. The AI and explained use is marked in the code
-// (look for "AI:"), and the parts that are not from the lectures have a "Reference:" where they are used.
 
-// ---------- COLOURS: this is my colours, the same as in my weekly sketches ----------
+// ---------- COLOURS: copied from weekly sketches ----------
 let offWhite, sage, deepSage, orangeRed, mustard, ink;   // my colours, they get a value in setup()
 
 // ---------- VARIABLES: this is the numbers for the beat ----------
@@ -33,9 +13,7 @@ let beatSize = 0;         // the circle jumps up on each beat, then gets smaller
 // let env;               // the shape of the beat (From Lecture 12)
 
 // ---------- VARIABLES: this is the BEAT patterns (Even, Heartbeat, Random) ----------
-// From our group version: 16 slots = 4 steps. The step is always on slot 0, 4, 8 and 12.
-// Each letter is one slot:  A = strong buzz   K = buzz   k = soft buzz
-//                           t = tiny buzz     T = small buzz   L = long swell   . = nothing
+
 let patternNames = ["Even", "Heartbeat", "Random"];   // the names on the BEAT button
 let patterns = [                              // a list of texts, one for each pattern
   "K...K...K...K...",     // Even: one buzz on every step
@@ -60,7 +38,6 @@ let stepMarks = [];       // true where a step was found, for the graph
 
 // ---------- VARIABLES: this is for finding your steps ----------
 let threshold = 15;       // how hard a bump must be to count as a step
-let aboveThreshold = false;   // true while the bump is still going on
 let lastStep = 0;         // when the last step was (millis)
 let cadence = 0;          // your steps per minute (0 = not running)
 
@@ -72,7 +49,7 @@ let pushStart = 160;      // the tempo PUSH starts from
 let lastPush = 0;         // when the tempo went up last time
 
 // RUN 20: one name, length and tempo for each part of the run
-// New: three lists (arrays), like the lists of fruits in my week 10 sketch
+// Three lists (arrays), like the lists of fruits in my week 10 sketch
 // AI: my first plan for the run was very bad (not a run anyone could do), so I used AI
 //     to make a plausible 20-minute run: the parts, how long they are and their tempo.
 // (walking is about 110-125 steps a minute, jogging 145-160, running 160-180)
@@ -120,38 +97,34 @@ function draw() {
 
 // ---------- 1. STEPS: this finds your steps with the motion sensor ----------
 
-// From Lecture 6: the motion sensor tells how fast the phone speeds up in x, y and z.
+// *** Diversion from lecture code ***
 
 function readSensor() {
-  // AI: the idea comes from our first version of the pacer.
-  // I made it simpler: a step = a bump that goes over a line.
-
-  // How much the phone moves, in all 3 directions together.
-  // Like Pythagoras: the length of the movement
-  // Reference: https://v1.p5js.org/reference/p5/sqrt/
-  let move = sqrt(accelerationX * accelerationX + accelerationY * accelerationY + accelerationZ * accelerationZ);
+  // How much the phone moved since the last frame.
+  // Like mouseX - pmouseX in Lecture 4, but with the sensor: accelerationX - pAccelerationX.
+  // abs() makes the number positive, so a bump up and a bump down both count.
+  // Reference: https://v1.p5js.org/reference/p5/abs/
+  let move = abs(accelerationX - pAccelerationX) + abs(accelerationY - pAccelerationY) + abs(accelerationZ - pAccelerationZ);
+  // Changed from Lecture 6: there we used deviceShaken(). Here we measure the bump ourselves,
+  // so we can draw it in the graph and move the line with SENS.
   let foundStep = false;                      // for the graph: did we find a step in this frame?
 
-  // Rule 1: over the line = a step. But only once per bump, and not faster than every 250 ms.
-  if (move > threshold && aboveThreshold == false && millis() - lastStep > 250) {
+  // A big bump = a step. Not faster than every 250 ms, so one bump only counts once
+  // (like my shake drum in week 6, that waited 500 ms between shakes).
+  if (move > threshold && millis() - lastStep > 250) {
+    // Changed from my week 6 drum: 500 ms there, 250 ms here, because steps come about 3 times a second.
     step();                                   // count the step
-    aboveThreshold = true;                    // we are inside a bump now
+    // step() also gives your steps per minute (like my tap BPM in week 7).
     foundStep = true;                         // a dot on the graph
-  }
-
-  // Rule 2: under the line again = the bump is over, ready for the next step
-  if (move < threshold) {
-    aboveThreshold = false;
   }
 
   // No steps for 2 seconds = you are not running
   if (millis() - lastStep > 2000) {           // 2000 ms = 2 seconds
     cadence = 0;                              // 0 = you are not running
   }
-  // *** end of NOT FROM THE LECTURES ***
+  // *** end of Diversion from lecture code ***
 
-
-  // New: save the movement for the graph. Only keep the last 150.
+  // Save the movement for the graph. Only keep the last 150.
   history.push(move);                      // push() adds to the end of the list, like in my week 10 sketch
   stepMarks.push(foundStep);                  // and if it was a step
   if (history.length > 150) {                 // more than 150?
@@ -193,7 +166,7 @@ function updateTempo() {
   }
 
   // RUN 20 (my experiment): find the part of the run we are in, and use its tempo
-  // New: a for loop (From Lecture 3) that adds up the minutes of the parts
+  // A for loop (From Lecture 3) that adds up the minutes of the parts
   if (mode == "RUN 20" && running) {          // only while the run is on
     let minutes = (millis() - runStart) / 60000 * speed;   // how long we have run
     let start = 0;                                         // where the part starts
@@ -224,7 +197,7 @@ function updateTempo() {
 // ---------- 3. BEAT: this plays the beat, slot by slot, and tells the phone to vibrate ----------
 
 // From week 11: one beat every 60000 / bpm milliseconds.
-// New: each beat is cut into 4 slots, so a pattern can buzz between the steps.
+// Each beat is cut into 4 slots, so a pattern can buzz between the steps.
 function playBeat() {
   if (running && millis() - lastSlot > 60000 / bpm / 4) {
     lastSlot = millis();                      // remember when this slot played
@@ -243,7 +216,7 @@ function playBeat() {
   }
 }
 
-// New: a random bar of 16 slots for the Random beat.
+// A random bar of 16 slots for the Random beat.
 // The step (slot 0, 4, 8, 12) is always a buzz, so the runner can keep the tempo.
 // Between the steps: a soft buzz, a tiny buzz or nothing ("." twice = nothing is more likely).
 // random() with a list picks one thing from the list. Like random() in my week 3 sketch.
@@ -269,7 +242,7 @@ function playLetter(letter) {
   // "." = nothing
 }
 
-// ---------- VIBRATION: this is the only place that makes the phone buzz ----------
+// ---------- VIBRATION----------
 // Use of AI and tutorial
 // From a tutorial: the phone vibrates. It only works in Chrome on Android.
 // We struggled a lot to get this to work so we followed this tutorial:
@@ -282,7 +255,7 @@ function playLetter(letter) {
 //   a list      = a pattern: buzz, pause, buzz, ... like [300, 100, 300, 100, 300] in the tutorial.
 //                 We use it for RUN 20: [300, 150, 300] = buzz, pause, buzz.
 function vibrate(ms) {
-  // New: the check is not in the tutorial. Without it the sketch stops with an error, this was made with AI as I did not understand why it didn't work for me :(.
+  // The check is not in the tutorial. Without it the sketch stops with an error, this was made with AI as I did not understand why it didn't work for me :(.
   // on a laptop or an iPhone, because they have no navigator.vibrate.
   if (navigator.vibrate) {
     navigator.vibrate(ms);                    // the same line as in the tutorial
@@ -358,7 +331,7 @@ function drawScreen() {
     text("Hold a finger on the screen for 1 second to unlock", width / 2, height - 100);
   }
 
-  // New: the screen flashes when a new part of RUN 20 starts (for people who can not hear a signal)
+  // The screen flashes when a new part of RUN 20 starts (for people who can not hear a signal)
   // From Lecture 3: the 4th number in fill() makes it see-through
   if (flash > 0) {                            // only while it is flashing
     fill(222, 168, 74, flash);             // mustard, see-through
@@ -390,7 +363,7 @@ function drawButton(label, x, y, w) {
   text(label, x + w / 2, y + 25);          // the text in the middle of the button
 }
 
-// New: is the finger inside this button?
+// Is the finger inside this button?
 function inside(x, y, w) {
   if (mouseX > x && mouseX < x + w && mouseY > y && mouseY < y + 50) {
     return true;                           // yes, the finger is on the button
@@ -398,7 +371,7 @@ function inside(x, y, w) {
   return false;                            // no
 }
 
-// New: the 16 slots of the pattern as dots, like the 4 beats in my week 13 sketch.
+// The 16 slots of the pattern as dots, like the 4 beats in my week 13 sketch.
 // A bigger letter = a bigger dot. The slot that is playing is orange-red.
 function drawPattern(y) {
   let pattern = patterns[patternNumber];      // the pattern that is chosen
@@ -416,7 +389,7 @@ function drawPattern(y) {
   }
 }
 
-// *** NOT FROM THE LECTURES ***
+// *** Diversion from lecture code ***
 // The graph of the movement.
 // Reference: https://v1.p5js.org/reference/p5/beginShape/ and https://v1.p5js.org/reference/p5/vertex/
 // Dark line = the movement, mustard line = the step line, orange-red dots = the steps.
@@ -427,9 +400,11 @@ function drawGraph(top, h) {
   rect(20, top, width - 40, h);            // the frame
   stroke(ink);                                // dark outline
   beginShape();                            // one line through all the points
+  // Diversion: beginShape() and vertex() were not in the lectures. We found them in the p5.js reference.
   for (let i = 0; i < history.length; i++) {  // one point for each movement number
     let x = map(i, 0, 149, 20, width - 20);                        // From Lecture 9: map()
     let y = map(constrain(history[i], 0, 60), 0, 60, top + h, top);        // big movement = high
+    // Diversion: map() is from Lecture 9, but here it turns the saved movement numbers into heights in the graph.
     vertex(x, y);                             // a point on the line
   }
   endShape();                                 // the line is done
@@ -445,7 +420,7 @@ function drawGraph(top, h) {
     }
   }
 }
-// *** end of NOT FROM THE LECTURES ***
+// *** end of Diversion from lecture code ***
 
 
 // ---------- TAPS AND KEYS: this is what happens when you tap a button or press a key ----------
@@ -471,7 +446,7 @@ function mousePressed() {
   threshold = constrain(threshold, 3, 40);    // keep it between 3 and 40
 }
 
-// New: a long press (1 second or more) unlocks the buttons
+// A long press (1 second or more) unlocks the buttons
 function mouseReleased() {
   if (locked && millis() - pressStart >= 1000) {   // held for 1 second or more
     locked = false;                           // unlock
@@ -549,15 +524,17 @@ function nextMode() {
   part = -1;                                  // -1 = no part yet
 }
 
-// *** NOT FROM THE LECTURES ***
+// *** Diversion from lecture code ***
 // Keeps the phone screen on while running, so the sketch does not stop in the pocket.
 // Not something we had in the course.
 // Reference: https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API
 function keepScreenOn() {
   if (navigator.wakeLock) {                   // only if the phone can do it
     navigator.wakeLock.request("screen").catch(function() {});   // if the phone says no, just carry on
+    // Diversion: navigator.wakeLock is not p5.js. It is part of the browser (MDN link above), and we did not use it in the lectures.
   }
 }
+// *** end of Diversion from lecture code ***
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);    // if the phone turns, fit the screen again
