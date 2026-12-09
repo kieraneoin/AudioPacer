@@ -261,7 +261,7 @@ function vibrate(ms) {
 
 // AI: the layout of the screen (where the numbers, the circle, the dots, the graph and the
 //     buttons are, and how big they are) is made from our own Figma sketch.
-//     I used AI to help turn the sketch into code. The colours are my own, from my weekly sketches.
+//     I used AI to help adjust the layout to match the turn the Figma SVG. The colours are my own, from my weekly sketches.
 function drawScreen() {
   noStroke();                                 // no outline
   // Reference: https://v1.p5js.org/reference/p5/textAlign/
@@ -333,7 +333,7 @@ function drawScreen() {
   }
 }
 
-// A short line about what the mode is doing
+
 function modeInfo() {
   if (mode == "FOLLOW") return "Follow: the beat follows your steps";   // return = give this text back
   if (mode == "PUSH") return "Push: from " + pushStart + " up to " + (pushStart + 16);
